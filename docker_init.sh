@@ -3,8 +3,134 @@
 set -e
 
 WORK_DIR=${WORK_DIR:-/sing-box}
+
+# ===== Hardened fork (1304756868) =====
+# Pinned upstream binaries. Update these versions and hashes together after review.
+PINNED_SING_BOX_VERSION='1.14.11'
+PINNED_CLOUDFLARED_VERSION='2026.12.2'
+PINNED_JQ_VERSION='1.7.1'
+CLIENT_TEMPLATE_COMMIT='d33f5c2f21910460691406a278a9e1d8f8958a2f'
+GEOSITE_COMMIT='edab2bcbf3b0b2ae6ec40c33a38efbdb4716f2c0'
+
+pinned_sha256() {
+  case "$1:$2" in
+    sing-box:amd64) echo '4ee312005becc6cdb9315508f42238d2908eac62cde895d2000aa278ec7feeec' ;;
+    sing-box:amd64-musl) echo '95f82cd869cb8589c8f76964bfb9d6ec9eb60cfc16bcaf6ba9c16cba5378036e' ;;
+    sing-box:arm64) echo 'ec4d676f4f92b6f75065eb9b8e5ea9a3f4181d0624ba1517b5bebd4409bf4182' ;;
+    sing-box:arm64-musl) echo 'e3baa266d0cdc3e893802c49464455fc043cf0e2712946ea438d01aad2a0624a' ;;
+    sing-box:armv7) echo 'a5ab2c914082f3f3c20fbb3608ffcc7fc13ca134889a0925dd46e0b64216e137' ;;
+    sing-box:armv7-musl) echo 'bbbf851708e233266da44a2e9634bfdd25ed9a892febe343380cbde7bb8c1a18' ;;
+    cloudflared:amd64) echo '758796d8fdea3c095a6899865e50a7a80b99d12d63a6e0e881ac14dcb1da51c2' ;;
+    cloudflared:arm64) echo '4dcab96c353485a9b7f3919c2762f2875560553469460c821a696b6f16e2d947' ;;
+    cloudflared:arm) echo 'e175a36a85d351d0eb2078bd1f7b7b1ce65330644ab85ce30849244f4eb60010' ;;
+    jq:amd64) echo '5942c9b0934e510ee61eb3e30273f1b3fe2590df93933a93d7c58b81d19c8ff5' ;;
+    jq:arm64) echo '4dd2d8a0661df0b22f1bb9a1f9830f06b6f3b8f7d91211a1ef5d7c4f06a8b4a5' ;;
+    jq:armhf) echo '46d18f115cca638efed22b90342d52a84a25ab1bef570551d3a16f7eb065c298' ;;
+    template:clash) echo 'f1e3fa0cbd820e92a901880132090041f58c5b89793b5ec888fba25a2d5fc5b6' ;;
+    template:clash2) echo 'ba66bb0446f82c698150253bd565efeab437e91cdb2fef0d5bfb25570d6ede3f' ;;
+    template:sing-box) echo 'd891a72e8423602aba0ab071a890939ed94cd011cc8e48c84b6a110294c9b509' ;;
+    *) return 1 ;;
+  esac
+}
+
+verify_sha256() {
+  local FILE="$1" EXPECTED="$2" ACTUAL
+  [ -s "$FILE" ] && [ -n "$EXPECTED" ] || return 1
+  if command -v sha256sum >/dev/null 2>&1; then
+    ACTUAL=$(sha256sum "$FILE" | awk '{print $1}')
+  elif command -v shasum >/dev/null 2>&1; then
+    ACTUAL=$(shasum -a 256 "$FILE" | awk '{print $1}')
+  else
+    ACTUAL=$(openssl dgst -sha256 "$FILE" | awk '{print $NF}')
+  fi
+  [ "$ACTUAL" = "$EXPECTED" ]
+}
+
+# Download over verified TLS only, to a temp file, and fail closed on hash mismatch.
+download_verified() {
+  local URL="$1" DEST="$2" EXPECTED="$3" TMP="${2}.part.$$"
+  rm -f "$TMP"
+  if wget --tries=2 --timeout=20 -qO "$TMP" "$URL" && verify_sha256 "$TMP" "$EXPECTED"; then
+    mv -f "$TMP" "$DEST"
+    return 0
+  fi
+  rm -f "$TMP"
+  return 1
+}
+
+# Use the distro qrencode package; never download an opaque qrencode binary.
+install_qrencode_wrapper() {
+  local DEST="$1" BIN
+  BIN=$(command -v qrencode 2>/dev/null) || return 1
+  cat > "$DEST" <<EOF
+#!/usr/bin/env bash
+exec "$BIN" -t ANSIUTF8 "\$1"
+EOF
+  chmod +x "$DEST"
+}
+
+# Derive an X25519 public key locally. The private key never leaves this host.
+derive_x25519_public() {
+  local PRIVATE_B64URL="$1" B64 TMPD PUBLIC
+  B64=$(printf '%s' "$PRIVATE_B64URL" | tr '_-' '/+')
+  case $(( ${#B64} % 4 )) in
+    2) B64="${B64}==" ;;
+    3) B64="${B64}=" ;;
+    1) return 1 ;;
+  esac
+  TMPD=$(mktemp -d) || return 1
+  printf '%s' "$B64" | base64 -d > "$TMPD/raw" 2>/dev/null || { rm -rf "$TMPD"; return 1; }
+  [ "$(stat -c%s "$TMPD/raw" 2>/dev/null || stat -f%z "$TMPD/raw")" = '32' ] || { rm -rf "$TMPD"; return 1; }
+  printf '\060\056\002\001\000\060\005\006\003\053\145\156\004\042\004\040' > "$TMPD/der"
+  cat "$TMPD/raw" >> "$TMPD/der"
+  openssl pkcs8 -inform DER -in "$TMPD/der" -nocrypt -out "$TMPD/pem" 2>/dev/null || { rm -rf "$TMPD"; return 1; }
+  openssl pkey -in "$TMPD/pem" -pubout -outform DER > "$TMPD/pub.der" 2>/dev/null || { rm -rf "$TMPD"; return 1; }
+  PUBLIC=$(tail -c 32 "$TMPD/pub.der" | base64 | tr -d '\n' | tr '+/' '-_' | sed -E 's/=+$//')
+  rm -rf "$TMPD"
+  [ "${#PUBLIC}" = '43' ] || return 1
+  printf '%s\n' "$PUBLIC"
+}
+
+# Register a fresh WARP account locally: generate the keypair here and send only
+# the public key to Cloudflare. No remote helper script, no shared fallback.
+warp_register_local_json() {
+  local TMPD PRIVATE_B64 PUBLIC_B64 RESPONSE ID V6 CLIENT_ID RESERVED TOS
+  TMPD=$(mktemp -d) || return 1
+  openssl genpkey -algorithm X25519 -out "$TMPD/pem" 2>/dev/null || { rm -rf "$TMPD"; return 1; }
+  openssl pkey -in "$TMPD/pem" -outform DER > "$TMPD/priv.der" 2>/dev/null || { rm -rf "$TMPD"; return 1; }
+  openssl pkey -in "$TMPD/pem" -pubout -outform DER > "$TMPD/pub.der" 2>/dev/null || { rm -rf "$TMPD"; return 1; }
+  PRIVATE_B64=$(tail -c 32 "$TMPD/priv.der" | base64 | tr -d '\n')
+  PUBLIC_B64=$(tail -c 32 "$TMPD/pub.der" | base64 | tr -d '\n')
+  TOS=$(date -u +"%Y-%m-%dT%H:%M:%S.000Z")
+  RESPONSE=$(wget -qO- --tries=1 --timeout=15 \
+    --header='CF-Client-Version: a-7.21-0721' \
+    --header='Content-Type: application/json' \
+    --post-data="{\"key\":\"${PUBLIC_B64}\",\"tos\":\"${TOS}\"}" \
+    'https://api.cloudflareclient.com/v0a2158/reg' 2>/dev/null) || { rm -rf "$TMPD"; return 1; }
+  ID=$(printf '%s' "$RESPONSE" | grep -o '"id"[[:space:]]*:[[:space:]]*"[^"]*"' | head -n 1 | awk -F'"' '{print $4}')
+  V6=$(printf '%s' "$RESPONSE" | grep -o '"v6"[[:space:]]*:[[:space:]]*"[^"]*"' | head -n 1 | awk -F'"' '{print $4}')
+  CLIENT_ID=$(printf '%s' "$RESPONSE" | grep -o '"client_id"[[:space:]]*:[[:space:]]*"[^"]*"' | head -n 1 | awk -F'"' '{print $4}')
+  RESERVED=$(printf '%s' "$CLIENT_ID" | base64 -d 2>/dev/null | od -An -tu1 | awk '{print $1, $2, $3}')
+  rm -rf "$TMPD"
+  [ -n "$ID" ] && [ -n "$V6" ] && [ -n "$CLIENT_ID" ] || return 1
+  set -- $RESERVED
+  [ "$#" = '3' ] || return 1
+  cat <<EOF
+{
+  "id": "${ID}",
+  "v6": "${V6}",
+  "private_key": "${PRIVATE_B64}",
+  "reserved": [
+    $1,
+    $2,
+    $3
+  ]
+}
+EOF
+}
+# ===== End hardened fork =====
 PORT=$START_PORT
-SUBSCRIBE_TEMPLATE="https://raw.githubusercontent.com/fscarmen/client_template/main"
+SUBSCRIBE_TEMPLATE="https://raw.githubusercontent.com/1304756868/client_template/d33f5c2f21910460691406a278a9e1d8f8958a2f"
 
 # 自定义字体彩色，read 函数
 warning() { echo -e "\033[31m\033[01m$*\033[0m"; }  # 红色
@@ -24,25 +150,9 @@ case "$ARCH" in
     ;;
 esac
 
-# 检查 sing-box 最新版本
+# Hardened fork: pinned, hash-verified sing-box only.
 check_latest_sing-box() {
-  # 检查是否强制指定版本
-  local FORCE_VERSION=$(wget --no-check-certificate --tries=2 --timeout=3 -qO- https://raw.githubusercontent.com/fscarmen/sing-box/refs/heads/main/force_version | sed 's/^[vV]//g')
-
-  # 没有强制指定版本时，获取最新版本
-  if grep -q '.' <<< "$FORCE_VERSION"; then
-    echo "$FORCE_VERSION"
-    return
-  else
-    # 先取 releases.atom（含 alpha / beta / rc 等预发布版），失败再走 GitHub API
-    local LATEST_VERSION=$(wget --no-check-certificate --tries=2 --timeout=3 -qO- https://github.com/SagerNet/sing-box/releases.atom 2>/dev/null | awk -F 'releases/tag/' '
-      { for (i = 2; i <= NF; i++) { split($i, p, "\""); v = p[1]; sub(/^[vV]/, "", v); if (v ~ /^[0-9]/ && v !~ /[^0-9A-Za-z.+_-]/) print v } }' | sort -Vr | sed -n '1p')
-
-    [ -z "$LATEST_VERSION" ] && LATEST_VERSION=$(wget --no-check-certificate --tries=2 --timeout=3 -qO- https://api.github.com/repos/SagerNet/sing-box/releases 2>/dev/null | awk -F '"tag_name": *"' '
-      { for (i = 2; i <= NF; i++) { split($i, p, "\""); v = p[1]; sub(/^[vV]/, "", v); if (v ~ /^[0-9]/ && v !~ /[^0-9A-Za-z.+_-]/) print v } }' | sort -Vr | sed -n '1p')
-
-    echo "$LATEST_VERSION"
-  fi
+  echo "$PINNED_SING_BOX_VERSION"
 }
 
 # 订阅模板缓存：安装时拉取一次，续期时纯本地复用，零网络
@@ -52,7 +162,7 @@ get_subscribe_template() {
   CACHE_FILE="${CACHE_DIR}/${NAME}"
   [ -s "$CACHE_FILE" ] && { cat "$CACHE_FILE"; return 0; }
   TMP="${CACHE_FILE}.part.$$"
-  if wget -qO- --tries=3 --timeout=2 "${SUBSCRIBE_TEMPLATE}/${NAME}" > "$TMP" && [ -s "$TMP" ]; then
+  if download_verified "${SUBSCRIBE_TEMPLATE}/${NAME}" "$TMP" "$(pinned_sha256 template "$NAME")" && [ -s "$TMP" ]; then
     mv -f "$TMP" "$CACHE_FILE"
     cat "$CACHE_FILE"
   else
@@ -402,7 +512,6 @@ https://${ARGO_DOMAIN}/${UUID}/auto
 
 订阅 QRcode:
 模版:
-https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=https://${ARGO_DOMAIN}/${UUID}/auto
 
 模版:
 $(${WORK_DIR}/qrencode "https://${ARGO_DOMAIN}/${UUID}/auto")
@@ -490,7 +599,7 @@ https://${ARGO_DOMAIN}/${UUID}/auto
 
  订阅 QRcode:
 模版:
-https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=https://${ARGO_DOMAIN}/${UUID}/auto")
+https://${ARGO_DOMAIN}/${UUID}/auto")
 
 $(hint "模版:")
 $(${WORK_DIR}/qrencode https://${ARGO_DOMAIN}/${UUID}/auto)
@@ -544,19 +653,20 @@ install() {
   echo "正在下载 sing-box ..."
   local ONLINE=$(check_latest_sing-box)
   [ -z "$ONLINE" ] && { warning "获取不到 sing-box 最新版本，请检查网络后重试"; exit 1; }
-  wget https://github.com/SagerNet/sing-box/releases/download/v$ONLINE/sing-box-$ONLINE-linux-$SING_BOX_ARCH.tar.gz -O- | tar xz -C ${WORK_DIR} sing-box-$ONLINE-linux-$SING_BOX_ARCH/sing-box && mv ${WORK_DIR}/sing-box-$ONLINE-linux-$SING_BOX_ARCH/sing-box ${WORK_DIR}/sing-box && rm -rf ${WORK_DIR}/sing-box-$ONLINE-linux-$SING_BOX_ARCH
+  download_verified "https://github.com/SagerNet/sing-box/releases/download/v$ONLINE/sing-box-$ONLINE-linux-$SING_BOX_ARCH.tar.gz" "/tmp/sing-box.tar.gz" "$(pinned_sha256 sing-box "$SING_BOX_ARCH")" || { warning "sing-box download/hash verification failed"; exit 1; }
+  tar xz -C ${WORK_DIR} -f /tmp/sing-box.tar.gz sing-box-$ONLINE-linux-$SING_BOX_ARCH/sing-box && mv ${WORK_DIR}/sing-box-$ONLINE-linux-$SING_BOX_ARCH/sing-box ${WORK_DIR}/sing-box && rm -rf ${WORK_DIR}/sing-box-$ONLINE-linux-$SING_BOX_ARCH /tmp/sing-box.tar.gz
 
   # 下载 jq
   echo "正在下载 jq ..."
-  wget -O ${WORK_DIR}/jq https://github.com/jqlang/jq/releases/download/jq-1.7.1/jq-linux-$JQ_ARCH && chmod +x ${WORK_DIR}/jq
+  download_verified "https://github.com/jqlang/jq/releases/download/jq-${PINNED_JQ_VERSION}/jq-linux-$JQ_ARCH" "${WORK_DIR}/jq" "$(pinned_sha256 jq "$JQ_ARCH")" && chmod +x ${WORK_DIR}/jq
 
   # 下载 qrencode
   echo "正在下载 qrencode ..."
-  wget -O ${WORK_DIR}/qrencode https://github.com/fscarmen/client_template/raw/main/qrencode-go/qrencode-go-linux-$QRENCODE_ARCH && chmod +x ${WORK_DIR}/qrencode
+  install_qrencode_wrapper "${WORK_DIR}/qrencode"
 
   # 下载 cloudflared
   echo "正在下载 cloudflared ..."
-  wget -O ${WORK_DIR}/cloudflared https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-$ARGO_ARCH && chmod +x ${WORK_DIR}/cloudflared
+  download_verified "https://github.com/cloudflare/cloudflared/releases/download/${PINNED_CLOUDFLARED_VERSION}/cloudflared-linux-$ARGO_ARCH" "${WORK_DIR}/cloudflared" "$(pinned_sha256 cloudflared "$ARGO_ARCH")" && chmod +x ${WORK_DIR}/cloudflared
 
   # 生成100年的自签证书，区分使用 IPv4 / IPv6 / 域名
   echo "生成自签证书 ..."
@@ -592,45 +702,7 @@ install() {
   esac
 
   if [[ "$REALITY_PRIVATE" =~ ^[A-Za-z0-9_-]{43}$ ]]; then
-    # convert base64url -> base64 (standard), add padding
-    local B64=$(printf '%s' "$REALITY_PRIVATE" | tr '_-' '/+')
-    local MOD=$(( ${#B64} % 4 ))
-    if [ $MOD -eq 2 ]; then
-      B64="${B64}=="
-    elif [ $MOD -eq 3 ]; then
-      B64="${B64}="
-    elif [ $MOD -eq 1 ]; then
-      echo "Invalid base64url length" >&2
-      exit 1
-    fi
-
-    # decode to raw 32 bytes
-    echo "$B64" | base64 -d > /tmp/_x25519_priv_raw
-
-    local PRIV_LEN=$(stat -c%s /tmp/_x25519_priv_raw 2>/dev/null || stat -f%z /tmp/_x25519_priv_raw)
-    [ "$PRIV_LEN" -ne 32 ] && echo "Decoded private key is ${PRIV_LEN} bytes (expected 32)." >&2 && echo "Make sure you passed a 32-byte X25519 private scalar (base64url, no padding)." >&2 && rm -f /tmp/_x25519_* && exit 1
-
-    # DER prefix for PKCS#8 private key with OID 1.3.101.110 (X25519)
-    # Hex: 30 2e 02 01 00 30 05 06 03 2b 65 6e 04 22 04 20
-    local PREFIX_HEX="302e020100300506032b656e04220420"
-
-    # append raw private key hex and create DER
-    local PRIV_HEX=$(xxd -p -c 256 /tmp/_x25519_priv_raw | tr -d '\n')
-    printf "%s%s" "$PREFIX_HEX" "$PRIV_HEX" | xxd -r -p > /tmp/_x25519_priv_der
-
-    # convert DER PKCS8 -> PEM private key
-    openssl pkcs8 -inform DER -in /tmp/_x25519_priv_der -nocrypt -out /tmp/_x25519_priv_pem 2>/dev/null
-
-    # extract public key in DER
-    openssl pkey -in /tmp/_x25519_priv_pem -pubout -outform DER > /tmp/_x25519_pub_der 2>/dev/null
-
-    # last 32 bytes are the raw public key
-    tail -c 32 /tmp/_x25519_pub_der > /tmp/_x25519_pub_raw
-
-    # encode to base64url (no padding)
-    local REALITY_PUBLIC=$(base64 -w0 /tmp/_x25519_pub_raw | tr '+/' '-_' | sed -E 's/=+$//')
-
-    rm -f /tmp/_x25519_*
+    REALITY_PUBLIC=$(derive_x25519_public "$REALITY_PRIVATE") || { echo "Invalid Reality private key" >&2; exit 1; }
   else
     local REALITY_KEYPAIR=$(${WORK_DIR}/sing-box generate reality-keypair) && REALITY_PRIVATE=$(awk '/PrivateKey/{print $NF}' <<< "$REALITY_KEYPAIR") && REALITY_PUBLIC=$(awk '/PublicKey/{print $NF}' <<< "$REALITY_KEYPAIR")
   fi
@@ -683,8 +755,17 @@ EOF
 }
 EOF
 
-  # 生成 endpoint 配置
-  cat > ${WORK_DIR}/conf/02_endpoints.json << EOF
+  # 生成 endpoint 配置：本地注册新 WARP 账户，失败则禁用（无共享账户回退）
+  WARP_READY=false
+  WARP_JSON=$(warp_register_local_json) || WARP_JSON=''
+  if [ -n "$WARP_JSON" ]; then
+    WARP_ADDRESS6=$(printf '%s' "$WARP_JSON" | grep -o '"v6"[[:space:]]*:[[:space:]]*"[^"]*"' | head -n 1 | awk -F'"' '{print $4}')
+    WARP_PRIVATE_KEY=$(printf '%s' "$WARP_JSON" | grep -o '"private_key"[[:space:]]*:[[:space:]]*"[^"]*"' | head -n 1 | awk -F'"' '{print $4}')
+    WARP_RESERVED=$(printf '%s' "$WARP_JSON" | awk '/"reserved":/{flag=1;next} flag&&/[0-9]/{gsub(/[^0-9]/,"");printf "%s ",$0} flag&&/\]/{exit}')
+    set -- $WARP_RESERVED
+    if [ -n "$WARP_ADDRESS6" ] && [ -n "$WARP_PRIVATE_KEY" ] && [ "$#" = '3' ]; then
+      WARP_READY=true
+      cat > ${WORK_DIR}/conf/02_endpoints.json << EOF
 {
     "endpoints":[
         {
@@ -693,18 +774,18 @@ EOF
             "mtu":1280,
             "address":[
                 "172.16.0.2/32",
-                "2606:4700:110:8a36:df92:102a:9602:fa18/128"
+                "${WARP_ADDRESS6}/128"
             ],
-            "private_key":"YFYOAdbw1bKTHlNNi+aEjBM3BO7unuFC5rOkMRAz9XY=",
+            "private_key":"${WARP_PRIVATE_KEY}",
             "peers": [
               {
                 "address": "engage.cloudflareclient.com",
                 "port":2408,
                 "public_key":"bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=",
                 "reserved":[
-                    78,
-                    135,
-                    76
+                    $1,
+                    $2,
+                    $3
                 ]
               }
             ]
@@ -712,6 +793,13 @@ EOF
     ]
 }
 EOF
+    fi
+  fi
+  if [ "$WARP_READY" != 'true' ]; then
+    CHATGPT_OUT='direct'
+    printf '{\n    "endpoints": []\n}\n' > ${WORK_DIR}/conf/02_endpoints.json
+    warning "WARP registration failed; continuing without WARP (no shared-account fallback)."
+  fi
 
   # 生成 route 配置
   cat > ${WORK_DIR}/conf/03_route.json << EOF
@@ -723,7 +811,7 @@ EOF
                 "tag":"geosite-openai",
                 "type":"remote",
                 "format":"binary",
-                "url":"https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-openai.srs"
+                "url":"https://raw.githubusercontent.com/SagerNet/sing-geosite/edab2bcbf3b0b2ae6ec40c33a38efbdb4716f2c0/geosite-openai.srs"
             }
         ],
         "rules":[
@@ -1269,7 +1357,7 @@ EOF
       local ROOT_DOMAIN=${ARGO_DOMAIN#*.}
 
       # 获取 Zone ID 和 Account ID
-      local ZONE_RESPONSE=$(wget --no-check-certificate -qO- --content-on-error \
+      local ZONE_RESPONSE=$(wget -qO- --content-on-error \
         --header="Authorization: Bearer ${ARGO_AUTH}" \
         --header="Content-Type: application/json" \
         "https://api.cloudflare.com/client/v4/zones?name=${ROOT_DOMAIN}")
@@ -1278,7 +1366,7 @@ EOF
       local ACCOUNT_ID=$(sed 's/.*account":[ ]*{"id":"\([^"]*\)",.*/\1/' <<< $ZONE_RESPONSE)
 
       # 查询并处理现有 Tunnel
-      local TUNNEL_LIST=$(wget --no-check-certificate -qO- --content-on-error \
+      local TUNNEL_LIST=$(wget -qO- --content-on-error \
         --header="Authorization: Bearer ${ARGO_AUTH}" \
         --header="Content-Type: application/json" \
         "https://api.cloudflare.com/client/v4/accounts/${ACCOUNT_ID}/cfd_tunnel?is_deleted=false" \
@@ -1299,7 +1387,7 @@ EOF
         local TUNNEL_SECRET=$(openssl rand -base64 32)
 
         # 创建新 Tunnel
-        local CREATE_RESPONSE=$(wget --no-check-certificate -qO- --content-on-error \
+        local CREATE_RESPONSE=$(wget -qO- --content-on-error \
           --header="Authorization: Bearer ${ARGO_AUTH}" \
           --header="Content-Type: application/json" \
           --post-data="{
@@ -1314,7 +1402,7 @@ EOF
       fi
 
       # 配置隧道ingress规则
-      local CONFIG_RESPONSE=$(wget --no-check-certificate -qO- --content-on-error \
+      local CONFIG_RESPONSE=$(wget -qO- --content-on-error \
         --method=PUT \
         --header="Authorization: Bearer ${ARGO_AUTH}" \
         --header="Content-Type: application/json" \
@@ -1347,7 +1435,7 @@ EOF
         }
       }"
 
-      local DNS_LIST=$(wget --no-check-certificate -qO- --content-on-error \
+      local DNS_LIST=$(wget -qO- --content-on-error \
         --header="Authorization: Bearer ${ARGO_AUTH}" \
         --header="Content-Type: application/json" \
         "https://api.cloudflare.com/client/v4/zones/${ZONE_ID}/dns_records?type=CNAME&name=${ARGO_DOMAIN}")
@@ -1358,7 +1446,7 @@ EOF
 
         # DNS 记录与隧道 ID 不匹配的话，覆盖原来的 CNAME 记录
         if ! grep -qw "$EXISTING_TUNNEL_ID" <<< "${EXISTED_DNS_CONTENT%%.*}"; then
-          local DNS_RESPONSE=$(wget --no-check-certificate -qO- --content-on-error \
+          local DNS_RESPONSE=$(wget -qO- --content-on-error \
             --method=PATCH \
             --header="Authorization: Bearer ${ARGO_AUTH}" \
             --header="Content-Type: application/json" \
@@ -1367,7 +1455,7 @@ EOF
         fi
       else
         # 未找到现有 DNS 记录，使用 POST 创建
-        local DNS_RESPONSE=$(wget --no-check-certificate -qO- --content-on-error \
+        local DNS_RESPONSE=$(wget -qO- --content-on-error \
           --method=POST \
           --header="Authorization: Bearer ${ARGO_AUTH}" \
           --header="Content-Type: application/json" \
@@ -1530,7 +1618,7 @@ EOF
       }
 
       location ~ ^/${UUID}/(.*) {
-        autoindex on;
+        autoindex off;
         proxy_set_header X-Real-IP \$proxy_protocol_addr;
         default_type 'text/plain; charset=utf-8';
         alias ${WORK_DIR}/subscribe/\$1;
@@ -1557,9 +1645,6 @@ EOF
 
   # 显示脚本使用情况数据
   hint "\n*******************************************\n"
-  local STAT=$(wget --no-check-certificate -qO- --timeout=3 "https://stat.cloudflare.now.cc/updateStats?script=sing-box-docker.sh")
-  [[ "$STAT" =~ \"todayCount\":([0-9]+),\"totalCount\":([0-9]+) ]] && local TODAY="${BASH_REMATCH[1]}" && local TOTAL="${BASH_REMATCH[2]}"
-  hint "\n 脚本当天运行次数: $TODAY，累计运行次数: $TOTAL \n"
 }
 
 # Sing-box 的最新版本
@@ -1569,7 +1654,8 @@ update_sing-box() {
   if [ -n "$ONLINE" ]; then
     if [[ "$ONLINE" != "$LOCAL" ]]; then
       cp -f ${WORK_DIR}/sing-box /tmp/sing-box.bak
-      wget https://github.com/SagerNet/sing-box/releases/download/v$ONLINE/sing-box-$ONLINE-linux-$SING_BOX_ARCH.tar.gz -O- | tar xz -C /tmp sing-box-$ONLINE-linux-$SING_BOX_ARCH/sing-box
+      download_verified "https://github.com/SagerNet/sing-box/releases/download/v$ONLINE/sing-box-$ONLINE-linux-$SING_BOX_ARCH.tar.gz" "/tmp/sing-box.tar.gz" "$(pinned_sha256 sing-box "$SING_BOX_ARCH")" || { warning "sing-box download/hash verification failed"; return 1; }
+      tar xz -C /tmp -f /tmp/sing-box.tar.gz sing-box-$ONLINE-linux-$SING_BOX_ARCH/sing-box && rm -f /tmp/sing-box.tar.gz
       mv /tmp/sing-box-$ONLINE-linux-$SING_BOX_ARCH/sing-box ${WORK_DIR}/sing-box
       local SING_BOX_PID_OLD=$(ps aux | grep '[s]ing-box run' | awk '{print $1}')
       kill -9 ${SING_BOX_PID_OLD}

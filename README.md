@@ -1,3 +1,9 @@
+# Hardened fork by 1304756868
+
+> 本仓库是 fscarmen/sing-box 的安全加固 fork。先看 [SECURITY-HARDENING.md](SECURITY-HARDENING.md)。
+> 不要再用 `bash <(wget ...)` 直接执行远程脚本；先下载到本地、核对 commit/哈希，再运行。
+> Docker 镜像不再由本仓库自动发布到原作者的 Docker Hub；需要时用本仓库 Dockerfile 自行构建并固定 digest。
+
 # 【Sing-box 全家桶】
 
 * * *
@@ -95,9 +101,9 @@
 >
 >2025.12.11 v1.3.2 Argo tunnel creation via API. Suitable for users with large-scale deployments, one Token for all. Automatically completed: Create tunnel > DNS configuration > Origin settings. Thanks to [zmlu] for providing the method: https://raw.githubusercontent.com/zmlu/sba/main/tunnel.sh; Argo 隧道新增通过 API 创建，适合大量部署的用户，一个 Token 走天下。自动完成：创建隧道 > DNS 配置 > 回源设置。感谢热心网友 [zmlu] 提供的方法: https://raw.githubusercontent.com/zmlu/sba/main/tunnel.sh
 >
->2025.11.12 v1.3.1 1. Reality Configuration Update: In Reality configurations, the original multiplexing (multiplex) has been replaced with xtls-rprx-vision flow control, improving transmission efficiency, reducing latency, and enhancing security. The original configuration conversion script command remains fully compatible and unchanged — `bash <(curl -sSL https://raw.githubusercontent.com/fscarmen/tools/main/vision.sh)`; 2. Quick Install Mode: Added a one-click installation feature that auto-fills all parameters, simplifying the deployment process. Chinese users can use -l or -L; English users can use -k or -K. Case-insensitive support makes operations more flexible; 3. Custom Reality Key Support: In response to user feedback, you can now specify a custom Reality private key via --REALITY_PRIVATE=<privateKey>. The script will automatically compute the corresponding public key using the integrated API. If left blank, it generates a random private-public key pair in real-time; 4. Enhanced HTTP + Reality Support in Clash Clients: Added full compatibility for HTTP + Reality transport in Clash clients, improving connection stability and performance; 1. Reality 配置变更：在 Reality 配置中，将原来的多路复用（multiplex）替换为 xtls-rprx-vision 流控，提升传输效率、降低延迟并增强安全性。原配置转换脚本命令—— `bash <(curl -sSL https://raw.githubusercontent.com/fscarmen/tools/main/vision.sh)` ; 2. 极速安装模式：新增一键安装功能，所有参数自动填充，简化部署流程。中文用户使用 -l 或 -L，英文用户使用 -k 或 -K，大小写均支持，操作更灵; 3. 自定义 Reality 密钥支持：响应用户反馈，现支持通过 --REALITY_PRIVATE=<privateKey> 指定自定义 Reality 私钥，脚本将调用相关 API 自动计算对应公钥。若留空，则实时生成随机公私钥; 4. HTTP + Reality 在 Clash 客户端的增强支持：补充了对 Clash 客户端中 HTTP + Reality 传输方式的完整兼容，提升了连接稳定性和性能
+>2025.11.12 v1.3.1 1. Reality Configuration Update: In Reality configurations, the original multiplexing (multiplex) has been replaced with xtls-rprx-vision flow control, improving transmission efficiency, reducing latency, and enhancing security. The original configuration conversion script command remains fully compatible and unchanged — `（历史命令已移除，勿执行远程脚本）`; 2. Quick Install Mode: Added a one-click installation feature that auto-fills all parameters, simplifying the deployment process. Chinese users can use -l or -L; English users can use -k or -K. Case-insensitive support makes operations more flexible; 3. Custom Reality Key Support: In response to user feedback, you can now specify a custom Reality private key via --REALITY_PRIVATE=<privateKey>. The hardened fork derives the public key locally. If left blank, it generates a random private-public key pair in real-time; 4. Enhanced HTTP + Reality Support in Clash Clients: Added full compatibility for HTTP + Reality transport in Clash clients, improving connection stability and performance; 1. Reality 配置变更：在 Reality 配置中，将原来的多路复用（multiplex）替换为 xtls-rprx-vision 流控，提升传输效率、降低延迟并增强安全性。原配置转换脚本命令—— `（历史命令已移除，勿执行远程脚本）` ; 2. 极速安装模式：新增一键安装功能，所有参数自动填充，简化部署流程。中文用户使用 -l 或 -L，英文用户使用 -k 或 -K，大小写均支持，操作更灵; 3. 自定义 Reality 密钥支持：响应用户反馈，现支持通过 --REALITY_PRIVATE=<privateKey> 指定自定义 Reality 私钥，安全版在本地计算对应公钥。若留空，则实时生成随机公私钥; 4. HTTP + Reality 在 Clash 客户端的增强支持：补充了对 Clash 客户端中 HTTP + Reality 传输方式的完整兼容，提升了连接稳定性和性能
 >
->2025.11.10 v1.3.0 Replace multiplex with xtls-rprx-vision flow control in reality configuration. The original configuration conversion script: bash <(curl -sSL https://raw.githubusercontent.com/fscarmen/tools/main/vision.sh); 在 reality 配置中将多路复用 multiplex 替换为 xtls-rprx-vision 流控。原来的配置转换脚本: bash <(curl -sSL https://raw.githubusercontent.com/fscarmen/tools/main/vision.sh)
+>2025.11.10 v1.3.0 Replace multiplex with xtls-rprx-vision flow control in reality configuration. The original configuration conversion script: （历史命令已移除，勿执行远程脚本）; 在 reality 配置中将多路复用 multiplex 替换为 xtls-rprx-vision 流控。原来的配置转换脚本: （历史命令已移除，勿执行远程脚本）
 >
 >2025.11.05 v1.2.19 Enhance security by replacing certificate skipping with certificate fingerprint verification; 增强安全性：通过使用证书指纹验证来替代跳过证书检查
 >
@@ -204,7 +210,7 @@
 
 * 首次运行
 ```
-bash <(wget -qO- https://raw.githubusercontent.com/fscarmen/sing-box/main/sing-box.sh)
+wget -O sing-box.sh https://raw.githubusercontent.com/1304756868/sing-box/main/sing-box.sh && bash sing-box.sh
 ```
 
 * 再次运行
@@ -249,17 +255,17 @@ sb
 ### 方式1. 最快的安装方式：自动补充所有参数
 #### 中文
 ```
-bash <(wget -qO- https://raw.githubusercontent.com/fscarmen/sing-box/main/sing-box.sh) -l
+wget -O sing-box.sh https://raw.githubusercontent.com/1304756868/sing-box/main/sing-box.sh && bash sing-box.sh -l
 ```
 
 #### 英文
 ```
-bash <(wget -qO- https://raw.githubusercontent.com/fscarmen/sing-box/main/sing-box.sh) -k
+wget -O sing-box.sh https://raw.githubusercontent.com/1304756868/sing-box/main/sing-box.sh && bash sing-box.sh -k
 ```
 
 ### 方式2. KV 配置文件，内容参照本库里的 config.conf
 ```
-bash <(wget -qO- https://raw.githubusercontent.com/fscarmen/sing-box/main/sing-box.sh) -f config.conf
+wget -O sing-box.sh https://raw.githubusercontent.com/1304756868/sing-box/main/sing-box.sh && bash sing-box.sh -f config.conf
 ```
 
 ### 方式3. KV 传参，举例
@@ -269,7 +275,7 @@ bash <(wget -qO- https://raw.githubusercontent.com/fscarmen/sing-box/main/sing-b
 <br>
 
 ```
-bash <(wget -qO- https://raw.githubusercontent.com/fscarmen/sing-box/main/sing-box.sh) \
+wget -O sing-box.sh https://raw.githubusercontent.com/1304756868/sing-box/main/sing-box.sh && bash sing-box.sh \
   --LANGUAGE c \
   --CHOOSE_PROTOCOLS a \
   --SUBSCRIBE dynamic
@@ -282,7 +288,7 @@ bash <(wget -qO- https://raw.githubusercontent.com/fscarmen/sing-box/main/sing-b
 <br>
 
 ```
-bash <(wget -qO- https://raw.githubusercontent.com/fscarmen/sing-box/main/sing-box.sh) \
+wget -O sing-box.sh https://raw.githubusercontent.com/1304756868/sing-box/main/sing-box.sh && bash sing-box.sh \
   --LANGUAGE c \
   --CHOOSE_PROTOCOLS a \
   --START_PORT 8881 \
@@ -306,7 +312,7 @@ bash <(wget -qO- https://raw.githubusercontent.com/fscarmen/sing-box/main/sing-b
 <br>
 
 ```
-bash <(wget -qO- https://raw.githubusercontent.com/fscarmen/sing-box/main/sing-box.sh) \
+wget -O sing-box.sh https://raw.githubusercontent.com/1304756868/sing-box/main/sing-box.sh && bash sing-box.sh \
   --LANGUAGE c \
   --CHOOSE_PROTOCOLS a \
   --START_PORT 8881 \
@@ -328,7 +334,7 @@ bash <(wget -qO- https://raw.githubusercontent.com/fscarmen/sing-box/main/sing-b
 <br>
 
 ```
-bash <(wget -qO- https://raw.githubusercontent.com/fscarmen/sing-box/main/sing-box.sh) \
+wget -O sing-box.sh https://raw.githubusercontent.com/1304756868/sing-box/main/sing-box.sh && bash sing-box.sh \
   --LANGUAGE c \
   --CHOOSE_PROTOCOLS a \
   --START_PORT 8881 \
@@ -350,7 +356,7 @@ bash <(wget -qO- https://raw.githubusercontent.com/fscarmen/sing-box/main/sing-b
 <br>
 
 ```
-bash <(wget -qO- https://raw.githubusercontent.com/fscarmen/sing-box/main/sing-box.sh) \
+wget -O sing-box.sh https://raw.githubusercontent.com/1304756868/sing-box/main/sing-box.sh && bash sing-box.sh \
   --LANGUAGE c \
   --CHOOSE_PROTOCOLS a \
   --START_PORT 8881 \
@@ -372,7 +378,7 @@ bash <(wget -qO- https://raw.githubusercontent.com/fscarmen/sing-box/main/sing-b
 <br>
 
 ```
-bash <(wget -qO- https://raw.githubusercontent.com/fscarmen/sing-box/main/sing-box.sh) \
+wget -O sing-box.sh https://raw.githubusercontent.com/1304756868/sing-box/main/sing-box.sh && bash sing-box.sh \
   --LANGUAGE c \
   --CHOOSE_PROTOCOLS a \
   --START_PORT 8881 \
@@ -396,7 +402,7 @@ bash <(wget -qO- https://raw.githubusercontent.com/fscarmen/sing-box/main/sing-b
 <br>
 
 ```
-bash <(wget -qO- https://raw.githubusercontent.com/fscarmen/sing-box/main/sing-box.sh) \
+wget -O sing-box.sh https://raw.githubusercontent.com/1304756868/sing-box/main/sing-box.sh && bash sing-box.sh \
   --LANGUAGE c \
   --CHOOSE_PROTOCOLS a \
   --START_PORT 8881 \
@@ -420,7 +426,7 @@ bash <(wget -qO- https://raw.githubusercontent.com/fscarmen/sing-box/main/sing-b
 <br>
 
 ```
-bash <(wget -qO- https://raw.githubusercontent.com/fscarmen/sing-box/main/sing-box.sh) \
+wget -O sing-box.sh https://raw.githubusercontent.com/1304756868/sing-box/main/sing-box.sh && bash sing-box.sh \
   --LANGUAGE c \
   --CHOOSE_PROTOCOLS a \
   --START_PORT 8881 \
@@ -444,7 +450,7 @@ bash <(wget -qO- https://raw.githubusercontent.com/fscarmen/sing-box/main/sing-b
 <br>
 
 ```
-bash <(wget -qO- https://raw.githubusercontent.com/fscarmen/sing-box/main/sing-box.sh) \
+wget -O sing-box.sh https://raw.githubusercontent.com/1304756868/sing-box/main/sing-box.sh && bash sing-box.sh \
   --LANGUAGE c \
   --CHOOSE_PROTOCOLS a \
   --START_PORT 8881 \
@@ -490,9 +496,9 @@ bash <(wget -qO- https://raw.githubusercontent.com/fscarmen/sing-box/main/sing-b
 
 ## 5.Json Argo Tunnel 获取 (推荐)
 
-### 用户可以通过 Cloudflare Json 生成网轻松获取: https://fscarmen.cloudflare.now.cc
+### Cloudflare Json 请在 Cloudflare 控制台自行创建，不要把隧道凭据粘贴到第三方网站
 
-<img width="784" alt="image" src="https://github.com/fscarmen/sba/assets/62703343/fb7c6e90-fb3e-4e77-bcd4-407e4660a33c">
+<img width="784" alt="image" src="https://github.com/sing-box-hardened:locala/assets/62703343/fb7c6e90-fb3e-4e77-bcd4-407e4660a33c">
 
 如想手动，可以参考，以 Debian 为例，需要用到的命令，[Deron Cheng - CloudFlare Argo Tunnel 试用](https://zhengweidong.com/try-cloudflare-argo-tunnel)
 
@@ -500,7 +506,7 @@ bash <(wget -qO- https://raw.githubusercontent.com/fscarmen/sing-box/main/sing-b
 ## 6.Token Argo Tunnel 方案设置任意端口回源以使用 CDN
 详细教程: [群晖套件：Cloudflare Tunnel 内网穿透中文教程 支持DSM6、7](https://imnks.com/5984.html)
 
-<img width="1510" alt="image" src="https://github.com/fscarmen/sba/assets/62703343/bb2d9c43-3585-4abd-a35b-9cfd7404c87c">
+<img width="1510" alt="image" src="https://github.com/sing-box-hardened:locala/assets/62703343/bb2d9c43-3585-4abd-a35b-9cfd7404c87c">
 
 <img width="1638" alt="image" src="https://github.com/fscarmen/sing-box/assets/62703343/a4868388-d6ab-4dc7-929c-88bc775ca851">
 
@@ -541,7 +547,6 @@ bash <(wget -qO- https://raw.githubusercontent.com/fscarmen/sing-box/main/sing-b
 
 ```
 docker run -dit \
-    --pull always \
     --name sing-box \
     --network host \
     -e START_PORT=8800 \
@@ -565,7 +570,7 @@ docker run -dit \
     -e ARGO_DOMAIN=sb.argo.com \
     -e ARGO_AUTH='{"AccountTag":"9cc9e3e4d8f29d2a02e297f14f20513a","TunnelSecret":"6AYfKBOoNlPiTAuWg64ZwujsNuERpWLm6pPJ2qpN8PM=","TunnelID":"1ac55430-f4dc-47d5-a850-bdce824c4101"}' \
     -e REALITY_PRIVATE=UPO3FWlg6YDJbASYi7KIESibPec_K46edTvDPbqEYFk \
-    fscarmen/sb
+    sing-box-hardened:local
 ```
 </details>
 
@@ -579,8 +584,8 @@ networks:
         name: sing-box
 services:
     sing-box:
-        image: fscarmen/sb
-        pull_policy: always
+        image: sing-box-hardened:local
+        pull_policy: never
         container_name: sing-box
         restart: always
         network_mode: host
@@ -621,7 +626,7 @@ services:
 | 查看容器内存,CPU，网络等资源使用情况 | `docker stats sing-box` |
 | 暂停容器 | docker: `docker stop sing-box`</br> compose: `docker-compose stop` |
 | 停止并删除容器 | docker: `docker rm -f sing-box`</br> compose: `docker-compose down` |
-| 删除镜像 | `docker rmi -f fscarmen/sb:latest` |
+| 删除镜像 | `docker rmi -f sing-box-hardened:local:latest` |
 
 ### 参数说明
 | 参数 | 是否必须 | 说明 |
